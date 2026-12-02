@@ -26,6 +26,7 @@ class DeductionPoster(LedgerWriter):
 	def deduction_totals(self, entry):
 		"""ZAR, base and recognised amounts the note takes back, one group per multiplier of the rows it takes from."""
 		if entry.get("standalone"):
+			# a standalone note has no payments to follow: it looks up its own employee rate
 			return [frappe._dict(base=entry.zar, zar=entry.zar, recognised=entry.recognised, earned=0)]
 		before = self.earned_before(entry)
 		groups = [g for g in before if any(g[name] for name in ("zar", "base", "recognised"))]
@@ -33,7 +34,7 @@ class DeductionPoster(LedgerWriter):
 		for group in groups:
 			# sales a reduction can still take from this part: earlier notes took theirs from the top first
 			group.room = max(group.recognised + taken.get(flt(group.multiplier, 6), 0), 0)
-			for name in ("zar", "base", "recognised", "earned"):
+			for name in ("zar", "base", "recognised", "earned", "employee"):
 				group[name] = -group[name] * entry.ratio
 		return groups or [frappe._dict(multiplier=None, zar=0, base=0, recognised=0, earned=0)]
 
@@ -55,6 +56,8 @@ class DeductionPoster(LedgerWriter):
 	def post_deduction(self, entry, old, diff, groups):
 		"""One row per multiplier. A split line is taken back from its top part first, otherwise by shares."""
 		total = {name: sum(g[name] for g in groups) for name in ("base", "zar", "recognised")}
+		follows = all("employee" in g for g in groups)
+		total["employee"] = sum(g.employee for g in groups) if follows else None
 		pieces = []
 		if len(groups) > 1 and total["recognised"] < 0:
 			pieces = top_first([g.multiplier for g in groups], [g.room for g in groups], total["recognised"])
@@ -66,9 +69,14 @@ class DeductionPoster(LedgerWriter):
 		base = apportion(total["base"] - old.base, share("base"))
 		zar = apportion(total["zar"] - old.zar, share("zar"))
 		sales = apportion(total["recognised"] - old.recognised, share("recognised"))
+		employee = apportion(total["employee"] - old.employee, share("employee")) if follows else None
 		for index, group in enumerate(groups):
 			self.insert_deduction(
-				entry, group.get("multiplier"), earned[index], base[index], zar[index], sales[index]
+				entry,
+				group.get("multiplier"),
+				(earned[index], base[index], zar[index], sales[index]),
+				group if follows else None,
+				employee[index] if follows else None,
 			)
 
 	def post_top_first(self, entry, old, groups, pieces):
@@ -79,10 +87,14 @@ class DeductionPoster(LedgerWriter):
 		)
 		base = apportion(-sum(weight("base")), weight("base"))
 		zar = apportion(-sum(weight("zar")), weight("zar"))
+		follows = all("employee" in g for g in groups)
+		employee = apportion(-sum(weight("employee")), weight("employee")) if follows else None
 		posted = {flt(g.multiplier, 6): g for g in multiplier_groups(old.rows)}
 		for index, (i, take) in enumerate(pieces):
 			multiplier = groups[i].multiplier
-			held = posted.get(flt(multiplier, 6), frappe._dict(earned=0, base=0, zar=0, recognised=0))
+			held = posted.get(
+				flt(multiplier, 6), frappe._dict(earned=0, base=0, zar=0, recognised=0, employee=0)
+			)
 			amounts = (
 				flt(earned[index] - held.earned, PRECISION),
 				flt(base[index] - held.base, PRECISION),
@@ -90,9 +102,12 @@ class DeductionPoster(LedgerWriter):
 				flt(take - held.recognised, PRECISION),
 			)
 			if any(amounts):
-				self.insert_deduction(entry, multiplier, *amounts)
+				kept = flt(employee[index] - held.employee, PRECISION) if follows else None
+				self.insert_deduction(entry, multiplier, amounts, groups[i] if follows else None, kept)
 
-	def insert_deduction(self, entry, multiplier, earned, base, zar, sales):
+	def insert_deduction(self, entry, multiplier, amounts, group=None, employee=None):
+		"""amounts: (earned, base, zar, sales). group and employee follow the rows the note takes back."""
+		earned, base, zar, sales = amounts
 		row = self.base_row(entry)
 		row.update(
 			entry_type="Credit Note Deduction",
@@ -102,6 +117,10 @@ class DeductionPoster(LedgerWriter):
 			base_commission=base,
 			commission_amount=zar,
 		)
+		if employee is not None:
+			row.employee_commission_amount = employee
+			row.employee_currency = group.employee_currency
+			row.employee_exchange_rate = flt(group.employee_rate)
 		row.multiplier = multiplier or (flt(zar / base, 6) if base else 1)
 		row.fiscal_year = get_fiscal_year(row.posting_date, company=row.company)[0]
 		self.escalator.stamp(row, sales)
@@ -118,9 +137,17 @@ class DeductionPoster(LedgerWriter):
 				group = groups.setdefault(
 					flt(row.multiplier, 6),
 					frappe._dict(
-						multiplier=flt(row.multiplier), zar=0.0, base=0.0, recognised=0.0, earned=0.0
+						multiplier=flt(row.multiplier),
+						zar=0.0,
+						base=0.0,
+						recognised=0.0,
+						earned=0.0,
+						employee=0.0,
 					),
 				)
+				group.employee_currency = row.employee_currency
+				group.employee_rate = row.employee_exchange_rate
+				group.employee += flt(row.employee_commission_amount) * earned
 				group.zar += flt(row.commission_amount) * earned
 				group.base += flt(row.base_commission) * earned
 				group.earned += flt(row.earned_amount) * earned

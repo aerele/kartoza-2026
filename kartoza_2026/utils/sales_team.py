@@ -4,7 +4,9 @@ from frappe.utils import flt
 
 from kartoza_2026.utils.line_fields import line_multiplier, plain_amount
 from kartoza_2026.utils.rates import person_ratio
+from kartoza_2026.utils.target_currency import employee_rate, pays_in_company_currency, person_currency
 from kartoza_2026.utils.target_estimate import TargetMultipliers
+from kartoza_2026.utils.target_sales import counted_net, document_date
 
 
 def validate_sales_person_not_group(doc, method=None):
@@ -62,7 +64,73 @@ def person_factor(doc, line, sales_person, multipliers):
 
 def set_incentives(doc, multipliers=None):
 	"""Replace ERPNext's incentives with the commission this app works out per salesperson."""
+	rate = flt(doc.get("conversion_rate")) or 1
+	net = flt(doc.get("net_total"))
 	for row, incentives in zip(
 		doc.get("sales_team") or [], incentives_by_person(doc, multipliers), strict=True
 	):
 		row.incentives = incentives
+		# the same figures in the currency of the order or invoice
+		row.sales_net_total = net * flt(row.allocated_percentage) / 100
+		row.sales_incentives = flt(incentives) / rate
+
+
+def stamp_team(doc, after_submit=False):
+	"""Employee currency, rate at the document date and net total of every Sales Team row (orders and invoices)."""
+	before = doc.get_doc_before_save() if after_submit else None
+	earlier = {row.name: row for row in (before.get("sales_team") if before else None) or []}
+	net = (document_net(doc), counted_net(doc, raw_returns=True))
+	for row in doc.get("sales_team") or []:
+		if not row.sales_person:
+			clear_stamp(row)
+		elif not after_submit:
+			set_stamp(row, *row_rate(doc, row), net)
+		else:
+			restamp(doc, row, earlier.get(row.name), net)
+
+
+def restamp(doc, row, old, net):
+	"""After submit a row keeps its currency and rate. A new row or a changed person gets a new stamp."""
+	if not old or old.sales_person != row.sales_person:
+		return set_stamp(row, *doc_rate(doc, row.sales_person), net)
+	if flt(old.employee_exchange_rate) > 0:
+		return set_stamp(row, old.employee_currency, flt(old.employee_exchange_rate), net)
+	# saved before the employee currency existed: stays unstamped
+	clear_stamp(row)
+
+
+def set_stamp(row, currency, rate, net):
+	"""Currency and rate of the row, its share of the document net, of the counted net and its commission."""
+	document, counted = net
+	share = flt(row.allocated_percentage) / 100 / rate
+	row.employee_currency = currency
+	row.employee_exchange_rate = rate
+	row.employee_net_total = document * share
+	row.employee_counted_total = counted * share
+	# Incentives (company currency) are worked out before the stamp
+	row.employee_incentives = flt(row.incentives) / rate
+
+
+def clear_stamp(row):
+	row.employee_currency, row.employee_exchange_rate = None, 0
+	row.employee_net_total = row.employee_counted_total = row.employee_incentives = 0
+	row.employee_rate_by_user = 0
+
+
+def document_net(doc):
+	"""Net of all the lines in company currency (a return is negative)."""
+	return sum(flt(r.get("base_net_amount")) for r in doc.get("items") or [])
+
+
+def row_rate(doc, row):
+	"""(employee currency, rate) of a draft's row: the rate the user typed, else the one of the document date."""
+	typed = row.get("employee_rate_by_user") and flt(row.employee_exchange_rate) > 0
+	if typed and not pays_in_company_currency(row.sales_person, doc.get("company")):
+		return person_currency(row.sales_person, doc.get("company")), flt(row.employee_exchange_rate)
+	row.employee_rate_by_user = 0
+	return doc_rate(doc, row.sales_person)
+
+
+def doc_rate(doc, sales_person):
+	"""(employee currency, rate) of the person at the date of the order or invoice. Stops the save without one."""
+	return employee_rate(sales_person, doc.get("company"), document_date(doc))

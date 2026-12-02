@@ -13,7 +13,6 @@
   "cb1",
   "entry_type",
   "fiscal_year",
-  "commission_amount",
   "source_section",
   "reference_doctype",
   "reference_name",
@@ -29,24 +28,37 @@
   "sales_date",
   "payment_date",
   "calc_section",
-  "currency",
-  "net_amount",
-  "base_net_amount",
-  "eligible_amount",
   "classification",
   "commission_factor",
   "commission_percent",
   "allocated_percentage",
   "cb3",
   "paid_share",
-  "earned_amount",
-  "exchange_rate",
-  "base_commission",
   "multiplier",
+  "transaction_currency_section",
+  "currency",
+  "net_amount",
+  "cb6",
+  "exchange_rate",
+  "earned_amount",
+  "company_currency_section",
+  "base_net_amount",
+  "eligible_amount",
+  "cb7",
+  "base_commission",
+  "commission_amount",
+  "employee_currency_section",
+  "employee_currency",
+  "employee_net_amount",
+  "cb8",
+  "employee_exchange_rate",
+  "employee_commission_amount",
   "target_section",
   "running_total_before",
+  "employee_running_total_before",
   "cb4",
   "running_total_after",
+  "employee_running_total_after",
   "payroll_section",
   "status",
   "is_cancelled",
@@ -111,23 +123,6 @@
    "read_only": 1
   },
   {
-   "fieldname": "commission_amount",
-   "fieldtype": "Currency",
-   "in_list_view": 1,
-   "label": "Commission Amount (Company Currency)",
-   "options": "Company:company:default_currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "customer",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Customer",
-   "options": "Customer",
-   "read_only": 1
-  },
-  {
    "fieldname": "source_section",
    "fieldtype": "Section Break",
    "label": "Reference"
@@ -151,6 +146,15 @@
    "fieldname": "reference_row",
    "fieldtype": "Data",
    "label": "Reference Detail No",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Customer",
+   "options": "Customer",
    "read_only": 1
   },
   {
@@ -217,35 +221,6 @@
    "label": "Calculation"
   },
   {
-   "fieldname": "currency",
-   "fieldtype": "Link",
-   "label": "Currency",
-   "options": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "net_amount",
-   "fieldtype": "Currency",
-   "label": "Net Amount",
-   "options": "currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "base_net_amount",
-   "fieldtype": "Currency",
-   "label": "Net Amount (Company Currency)",
-   "options": "Company:company:default_currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "eligible_amount",
-   "fieldtype": "Currency",
-   "label": "Eligible Amount (Company Currency)",
-   "options": "Company:company:default_currency",
-   "read_only": 1,
-   "description": "Sales value eligible for commission in this row"
-  },
-  {
    "fieldname": "classification",
    "fieldtype": "Select",
    "label": "Classification",
@@ -282,11 +257,33 @@
    "read_only": 1
   },
   {
-   "fieldname": "earned_amount",
+   "fieldname": "multiplier",
+   "fieldtype": "Float",
+   "label": "Annual Target Multiplier",
+   "read_only": 1
+  },
+  {
+   "fieldname": "transaction_currency_section",
+   "fieldtype": "Section Break",
+   "label": "Transaction Currency"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "net_amount",
    "fieldtype": "Currency",
-   "label": "Earned Amount",
+   "label": "Net Amount",
    "options": "currency",
    "read_only": 1
+  },
+  {
+   "fieldname": "cb6",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "exchange_rate",
@@ -296,16 +293,86 @@
    "read_only": 1
   },
   {
-   "fieldname": "base_commission",
+   "fieldname": "earned_amount",
    "fieldtype": "Currency",
-   "label": "Commission Before Multiplier (Company Currency)",
+   "label": "Earned Amount",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company_currency_section",
+   "fieldtype": "Section Break",
+   "label": "Company Currency"
+  },
+  {
+   "fieldname": "base_net_amount",
+   "fieldtype": "Currency",
+   "label": "Net Amount",
    "options": "Company:company:default_currency",
    "read_only": 1
   },
   {
-   "fieldname": "multiplier",
+   "fieldname": "eligible_amount",
+   "fieldtype": "Currency",
+   "label": "Eligible Amount",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb7",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "base_commission",
+   "fieldtype": "Currency",
+   "label": "Commission Before Multiplier",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "commission_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Commission Amount",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_currency_section",
+   "fieldtype": "Section Break",
+   "label": "Employee Currency"
+  },
+  {
+   "fieldname": "employee_currency",
+   "fieldtype": "Link",
+   "label": "Employee Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_net_amount",
+   "fieldtype": "Currency",
+   "is_virtual": 1,
+   "label": "Employee Net Amount",
+   "options": "employee_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb8",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "employee_exchange_rate",
    "fieldtype": "Float",
-   "label": "Annual Target Multiplier",
+   "label": "Employee Exchange Rate",
+   "precision": "9",
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_commission_amount",
+   "fieldtype": "Currency",
+   "label": "Employee Commission",
+   "options": "employee_currency",
    "read_only": 1
   },
   {
@@ -316,8 +383,15 @@
   {
    "fieldname": "running_total_before",
    "fieldtype": "Currency",
-   "label": "Year-to-Date Sales (Before Transaction)",
+   "label": "Year-to-Date Sales Before",
    "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_running_total_before",
+   "fieldtype": "Currency",
+   "label": "Year-to-Date Sales Before",
+   "options": "employee_currency",
    "read_only": 1
   },
   {
@@ -327,8 +401,15 @@
   {
    "fieldname": "running_total_after",
    "fieldtype": "Currency",
-   "label": "Year-to-Date Sales (After Transaction)",
+   "label": "Year-to-Date Sales After",
    "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_running_total_after",
+   "fieldtype": "Currency",
+   "label": "Year-to-Date Sales After",
+   "options": "employee_currency",
    "read_only": 1
   },
   {
@@ -370,7 +451,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-18 17:06:20.059045",
+ "modified": "2026-12-01 22:32:01.822362",
  "modified_by": "Administrator",
  "module": "Kartoza 2026",
  "name": "Commission Ledger",

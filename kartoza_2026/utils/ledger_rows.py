@@ -3,6 +3,8 @@ from collections import defaultdict
 import frappe
 from frappe.utils import flt
 
+from kartoza_2026.utils.target_currency import rate_to_company
+
 PRECISION = 2
 
 
@@ -24,6 +26,32 @@ def apportion(total, weights):
 	shares = [w / whole if whole else 1 / len(weights) for w in weights]
 	parts = [flt(total * share, PRECISION) for share in shares[:-1]]
 	return [*parts, flt(total - sum(parts), PRECISION)]
+
+
+def employee_part(zar, group_zar, group_employee):
+	"""Employee currency amount of a company currency amount, in the ratio the group already holds."""
+	return (
+		flt(flt(zar) * flt(group_employee) / flt(group_zar), PRECISION) if flt(group_zar, PRECISION) else 0.0
+	)
+
+
+def follow_ratio(zar, group_zar, group_employee, group_rate):
+	"""(rate, employee amount) in the ratio of the rows already posted, or None when they hold no company currency.
+
+	The ratio rule of the ledger. EarnedPoster.follow_group_ratio, AdvanceSource.employee_for and
+	EmployeeFill.fill_row must stay in step: a row that follows rows takes this, any other takes
+	employee_at_rate. A sum that nets to a float crumb holds nothing, hence the rounding."""
+	if not flt(group_zar, PRECISION):
+		return None
+	return flt(group_rate), employee_part(zar, group_zar, group_employee)
+
+
+def employee_at_rate(zar, currency, company_currency, date, who, reference=None):
+	"""(rate, employee amount) of a company currency amount at the rate of the date, (0, 0) without one.
+
+	LedgerWriter.set_employee_amounts and EmployeeFill.fill_row both look a new row up this way."""
+	rate = rate_to_company(currency, company_currency, date, False, who, reference)
+	return rate, flt(flt(zar) / rate, PRECISION) if rate else 0.0
 
 
 def top_first(multipliers, rooms, sales):
@@ -57,15 +85,22 @@ def multiplier_groups(rows):
 	for row in rows:
 		group = groups.setdefault(
 			flt(row.multiplier, 6),
-			frappe._dict(multiplier=flt(row.multiplier), earned=0, paid=0, zar=0, base=0, recognised=0),
+			frappe._dict(
+				multiplier=flt(row.multiplier), earned=0, paid=0, zar=0, base=0, recognised=0, employee=0
+			),
 		)
 		group.earned += flt(row.earned_amount)
 		group.paid += flt(row.paid_share)
 		group.zar += flt(row.commission_amount)
 		group.base += flt(row.base_commission)
+		group.employee += flt(row.employee_commission_amount)
 		group.recognised += flt(row.running_total_after) - flt(row.running_total_before)
 		if flt(row.earned_amount) > 0 or flt(row.paid_share) > 0 or not group.get("source"):
 			group.source = row
+	for group in groups.values():
+		# sums that net to nothing are float crumbs (10.10 + 20.20 - 30.30), never a value to follow
+		for name in ("earned", "paid", "zar", "base", "employee"):
+			group[name] = flt(group[name], PRECISION)
 	return list(groups.values())
 
 
@@ -122,5 +157,6 @@ class LedgerRows:
 			paid=flt(sum(flt(r.paid_share) for r in rows), PRECISION),
 			zar=sum(flt(r.commission_amount) for r in rows),
 			base=sum(flt(r.base_commission) for r in rows),
+			employee=sum(flt(r.employee_commission_amount) for r in rows),
 			recognised=sum(flt(r.running_total_after) - flt(r.running_total_before) for r in rows),
 		)

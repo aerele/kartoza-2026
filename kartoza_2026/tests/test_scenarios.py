@@ -114,7 +114,8 @@ class TestOrderInvoiceScenarios(ScenarioCase):
 		h.set_settings(factors=(1.0, 0.5))
 		invoice = h.make_invoice(self.customer, [(self.item(), 1, 1000)], team=self.team)
 		p.pay(invoice, 1000)
-		copy = frappe.copy_doc(frappe.get_doc("Sales Invoice", invoice.name))
+		# copied like the Duplicate button and Auto Repeat do: no-copy fields (the classification) start empty
+		copy = frappe.copy_doc(frappe.get_doc("Sales Invoice", invoice.name), ignore_no_copy=False)
 		copy.insert(ignore_permissions=True)
 		copy.reload().submit()
 		self.assertEqual(copy.items[0].commission_classification, "Renewal")

@@ -5,9 +5,11 @@ from kartoza_2026.setup.custom_fields import (
 	hide_sales_team_commission_rate,
 	hide_standard_commission_fields,
 	make_target_distribution_optional,
+	narrow_target_qty_column,
 	remove_old_fields,
 	show_sales_team_section,
 )
+from kartoza_2026.utils.target_currency import fill_existing_sales_persons
 
 
 def after_install():
@@ -15,6 +17,7 @@ def after_install():
 	hide_standard_commission_fields()
 	show_sales_team_section()
 	make_target_distribution_optional()
+	narrow_target_qty_column()
 	hide_sales_team_commission_rate()
 	save_default_settings()
 
@@ -25,7 +28,9 @@ def after_migrate():
 	hide_standard_commission_fields()
 	show_sales_team_section()
 	make_target_distribution_optional()
+	narrow_target_qty_column()
 	hide_sales_team_commission_rate()
+	fill_existing_sales_persons()
 	warn_if_app_order_wrong()
 
 

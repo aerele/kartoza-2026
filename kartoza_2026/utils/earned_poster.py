@@ -3,7 +3,7 @@ from frappe.utils import flt
 
 from kartoza_2026.utils.advance_source import AdvanceSource
 from kartoza_2026.utils.escalator import shares_of
-from kartoza_2026.utils.ledger_rows import PRECISION, apportion
+from kartoza_2026.utils.ledger_rows import PRECISION, apportion, follow_ratio, multiplier_groups
 from kartoza_2026.utils.ledger_writer import LedgerWriter
 from kartoza_2026.utils.payroll import latest_slip
 
@@ -94,7 +94,11 @@ class EarnedPoster(LedgerWriter):
 		)
 		# entry.paid is already the person's allocated share
 		recognised = flt((exact_paid if counted is None else counted) * rate * entry.line_share, PRECISION)
-		source = AdvanceSource(entry) if moved else None
+		source = (
+			AdvanceSource.of(entry.payment_name, entry.sales_person, entry.get("source_row"))
+			if moved
+			else None
+		)
 		earlier = [r for r in self.ledger.totals(entry.key).rows if is_positive(r)] if catch_up else []
 		if earlier:
 			# a catch-up keeps the multipliers and year of the payment rows it tops up
@@ -106,9 +110,11 @@ class EarnedPoster(LedgerWriter):
 		else:
 			self.escalator.set_fiscal_year(row)
 			shares = self.document_splits.shares(entry)
-		self.insert_parts(row, shares, recognised, exact_earned * rate)
+		self.insert_parts(
+			row, shares, recognised, exact_earned * rate, source if source and source.rows else None
+		)
 
-	def insert_parts(self, row, shares, recognised, exact_base):
+	def insert_parts(self, row, shares, recognised, exact_base, source=None):
 		"""One row per multiplier of the split; amounts follow the shares and the last row takes the cents left."""
 		weights = [share for _m, share in shares]
 		earned = apportion(row.earned_amount, weights)
@@ -124,6 +130,9 @@ class EarnedPoster(LedgerWriter):
 				base_commission=base[index],
 				commission_amount=flt(exact_base * share * multiplier, PRECISION),
 			)
+			found = source and source.employee_for(multiplier, part.commission_amount)
+			if found:
+				part.employee_currency, part.employee_exchange_rate, part.employee_commission_amount = found
 			self.escalator.stamp(part, sales[index])
 			self.insert(part)
 
@@ -154,5 +163,18 @@ class EarnedPoster(LedgerWriter):
 			sales_date=source.sales_date,
 			payment_date=source.payment_date,
 		)
+		self.follow_group_ratio(row, old, source)
 		self.escalator.stamp(row, diff_recognised)
 		self.insert(row)
+
+	def follow_group_ratio(self, row, old, source):
+		"""The correction takes the employee amount in the ratio the rows of its multiplier already hold."""
+		group = next((g for g in multiplier_groups(old.rows) if g.multiplier == flt(source.multiplier)), None)
+		found = (
+			source.employee_currency
+			and group
+			and follow_ratio(row.commission_amount, group.zar, group.employee, source.employee_exchange_rate)
+		)
+		if found:  # without one the row looks up its own rate
+			row.employee_currency = source.employee_currency
+			row.employee_exchange_rate, row.employee_commission_amount = found

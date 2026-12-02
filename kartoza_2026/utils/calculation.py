@@ -10,6 +10,8 @@ from kartoza_2026.utils.order_links import OrderLinks
 from kartoza_2026.utils.rates import RateResolver
 from kartoza_2026.utils.target_estimate import TargetMultipliers
 
+CLASSIFICATIONS = ("New", "Renewal")
+
 
 class LineCalculator:
 	"""Classification, %, factor and amount of the lines of an order or invoice."""
@@ -41,11 +43,24 @@ class LineCalculator:
 	def classify_lines(self):
 		pending = []
 		for row in self.rows:
-			if self.keep_stored and row.commission_classification:
+			by_user = bool(row.get("classification_by_user"))
+			if self.keep_stored and (row.commission_classification or by_user):
 				self.kept.append(row)
 				continue
+			# only what the user picked is kept (also a blank pick); the rest is worked out on every save
+			chosen = row.commission_classification
 			clear_line(row)
-			if not self.is_excluded(row) and not self.copy_from_order(row):
+			if self.is_excluded(row):
+				continue
+			from_order = self.copy_from_order(row)
+			if by_user and chosen not in CLASSIFICATIONS:
+				clear_line(row)
+			elif by_user:
+				row.commission_classification = chosen
+				if not from_order:
+					row.commission_percent = self.rates.get_percent(row.item_code)
+				row.commission_factor = self.rates.get_factor(chosen)
+			elif not from_order:
 				pending.append(row)
 		earlier = self.history.earlier_groups({r.item_group for r in pending})
 		for row in pending:
@@ -71,7 +86,7 @@ class LineCalculator:
 		return not self.plain and (self.links.is_cart_doc() or self.links.is_cart_line(row))
 
 	def copy_from_order(self, row):
-		"""An invoice line keeps the classification and % of its order line."""
+		"""An invoice line keeps the classification, % and factor of its order line, a blank one too."""
 		line = None if self.plain else self.links.order_line(row)
 		if not line:
 			return False

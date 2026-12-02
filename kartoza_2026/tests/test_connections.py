@@ -85,10 +85,30 @@ class TestConnectionsFollowTheFlow(PayrollScenarioCase):
 		self.assert_count("Sales Invoice", invoice.name, reference_name=invoice.name)
 		self.assert_count("Payment Entry", balance.name, payment_name=balance.name)
 
+		# a saved draft already shows the rows it will pay, still unpaid
 		slip = self.slip(self.this_month())
-		self.assertEqual(self.count("Salary Slip", slip.name), 0)
+		self.assert_count("Salary Slip", slip.name, salary_slip=slip.name)
+		statuses = set(frappe.get_all(LEDGER, filters={"salary_slip": slip.name}, pluck="status"))
+		self.assertFalse(statuses & {"Paid", "Deducted"}, statuses)
 		slip.submit()
 		self.assert_count("Salary Slip", slip.name, salary_slip=slip.name)
+		statuses = set(frappe.get_all(LEDGER, filters={"salary_slip": slip.name}, pluck="status"))
+		self.assertTrue(statuses <= {"Paid", "Deducted", "Moved to Invoice"}, statuses)
+
+	def test_deleting_a_draft_slip_releases_its_rows(self):
+		invoice, _payment = self.paid(1000, nowdate())
+		slip = self.slip(self.this_month())
+		self.assertTrue(self.rows(salary_slip=slip.name))
+		frappe.delete_doc("Salary Slip", slip.name, ignore_permissions=True)
+		self.assertEqual(self.rows(reference_name=invoice.name, salary_slip=("is", "set")), 0)
+
+	def test_payment_cancelled_while_a_draft_slip_holds_its_rows_cancels_them(self):
+		invoice, payment = self.paid(1000, nowdate())
+		self.slip(self.this_month())
+		payment.cancel()
+		# not paid yet, so the rows are cancelled rather than reversed
+		self.assertEqual(self.rows(reference_name=invoice.name, entry_type="Reversal", is_cancelled=0), 0)
+		self.assertEqual(self.rows(reference_name=invoice.name, is_cancelled=0), 0)
 
 	def test_journal_entry_of_a_reconciled_credit_note_counts_its_rows(self):
 		customer = h.make_customer()

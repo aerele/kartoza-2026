@@ -1,10 +1,15 @@
 """Builders of real documents for the commission flow tests, on their own test company."""
 
+from contextlib import contextmanager
+
 import frappe
 from erpnext.accounts.utils import get_fiscal_year, get_fiscal_years
 from frappe.core.doctype.system_settings.system_settings import clear_system_settings_cache
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, getdate
+from frappe.utils.background_jobs import get_job
+
+from kartoza_2026.utils.target_currency import forget_missing_rates
 
 COMPANY = "Commission Test Company"
 ABBR = "_TCK"
@@ -305,7 +310,7 @@ def make_distribution():
 	return name
 
 
-def set_target(sales_person, fiscal_year, amount, item_group=None):
+def set_target(sales_person, fiscal_year, amount, item_group=None, currency=None):
 	"""Add a Sales Person > Targets row. Without item_group it is the annual target the escalator reads."""
 	person = frappe.get_doc("Sales Person", sales_person)
 	person.append(
@@ -314,10 +319,114 @@ def set_target(sales_person, fiscal_year, amount, item_group=None):
 			"fiscal_year": fiscal_year,
 			"item_group": item_group,
 			"target_amount": amount,
+			"target_currency": currency,
 			"distribution_id": make_distribution(),
 		},
 	)
 	person.save(ignore_permissions=True)
+	return person
+
+
+def set_exchange_rate(currency, date, rate, inverse=False):
+	"""Currency Exchange from currency to ZAR on the date, or from ZAR to currency when inverse."""
+	pair = ("ZAR", currency) if inverse else (currency, "ZAR")
+	filters = {"from_currency": pair[0], "to_currency": pair[1], "date": date}
+	name = frappe.db.get_value("Currency Exchange", filters)
+	doc = frappe.get_doc("Currency Exchange", name) if name else frappe.new_doc("Currency Exchange")
+	doc.update({**filters, "exchange_rate": rate, "for_buying": 1, "for_selling": 1})
+	doc.save(ignore_permissions=True)
+	forget_request_cache()
+
+
+def forget_request_cache():
+	"""A test stands for many requests: what the request cache holds is read again after a master changes."""
+	clear_request_cache()
+	forget_missing_rates()
+
+
+def clear_request_cache():
+	if hasattr(frappe.local, "request_cache"):
+		frappe.local.request_cache.clear()
+
+
+def queued_jobs():
+	"""Background jobs waiting for the commit of this transaction."""
+	return [f for f in frappe.db.after_commit._functions if f.__qualname__.endswith("enqueue_call")]
+
+
+def queued_job_ids():
+	"""The job id of each background job waiting for the commit, as Frappe's enqueue holds it."""
+	ids = []
+	for job in queued_jobs():
+		held = dict(
+			zip(job.__code__.co_freevars, (cell.cell_contents for cell in job.__closure__), strict=True)
+		)
+		ids.append(held["job_id"])
+	return ids
+
+
+def forget_fill_jobs(from_currency="USD", to_currency="ZAR"):
+	"""A job a commit really queued earlier makes Frappe skip an equal one: the test site starts without."""
+	for generation in range(-1, 200):
+		job = get_job(f"kartoza_2026:rate_fill:{from_currency}:{to_currency}:{generation}")
+		if job:
+			job.delete()
+
+
+@contextmanager
+def recorded_queries():
+	"""The SQL of the block, in the order it ran (the way Frappe's own query counter looks)."""
+	queries = []
+	original = frappe.db.__class__.sql
+
+	def sql(self, *args, **kwargs):
+		result = original(self, *args, **kwargs)
+		queries.append(self.last_query)
+		return result
+
+	frappe.db.__class__.sql = sql
+	try:
+		yield queries
+	finally:
+		frappe.db.__class__.sql = original
+
+
+def set_payroll_bank_account(employee, currency):
+	"""Employee > Payroll Payable Bank Account: a company bank account whose ledger account is in currency."""
+	account = f"Payroll Bank {currency} - {ABBR}"
+	if not frappe.db.exists("Account", account):
+		frappe.get_doc(
+			{
+				"doctype": "Account",
+				"account_name": f"Payroll Bank {currency}",
+				"parent_account": BANK,
+				"company": COMPANY,
+				"account_type": "Bank",
+				"account_currency": currency,
+			}
+		).insert(ignore_permissions=True)
+	if not frappe.db.exists("Bank", "Commission Test Bank"):
+		frappe.get_doc({"doctype": "Bank", "bank_name": "Commission Test Bank"}).insert(
+			ignore_permissions=True
+		)
+	bank_account = frappe.db.get_value("Bank Account", {"account": account})
+	if not bank_account:
+		bank_account = (
+			frappe.get_doc(
+				{
+					"doctype": "Bank Account",
+					"account_name": f"Payroll {currency}",
+					"bank": "Commission Test Bank",
+					"account": account,
+					"company": COMPANY,
+					"is_company_account": 1,
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+	frappe.db.set_value("Employee", employee, "payroll_payable_account", bank_account)
+	forget_request_cache()
 
 
 def vat_rows(rate=15):
@@ -402,4 +511,46 @@ class CommissionTestCase(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		forget_request_cache()
 		set_settings(factors=(1.0, 0.5), escalator_multiplier=1.5)
+
+
+class EmployeeCurrencyCase(CommissionTestCase):
+	"""Salespeople paid in USD or EUR, with fixed rates and no call to an outside rate service."""
+
+	def setUp(self):
+		super().setUp()
+		set_settings(factors=(1.0, 1.0), include_commission_for_credit_note=0)
+		disabled = frappe.db.get_single_value("Currency Exchange Settings", "disabled")
+		frappe.db.set_single_value("Currency Exchange Settings", "disabled", 1)
+		self.addCleanup(frappe.db.set_single_value, "Currency Exchange Settings", "disabled", disabled)
+		if not frappe.get_meta("Employee").has_field("payroll_payable_account"):
+			self.skipTest("the kartoza app adds Payroll Payable Bank Account")
+		# test site only, inside the test transaction (rolled back at class end): tests of one class share
+		# it, so records left by an earlier test would be found
+		frappe.db.delete("Currency Exchange")
+		# document names repeat after a rollback: a log kept from an earlier run must not hide a new one
+		frappe.db.delete("Error Log", {"method": ("like", "Exchange rate missing%")})
+		self.group = make_group()
+		self.customer = make_customer()
+		self.item = make_item(self.group, percent=10)
+		self.day = 0
+		self.year = fiscal_year_of(date_in(0, "04-01"))
+
+	def next_date(self):
+		self.day += 1
+		return add_days(date_in(0, "04-01"), self.day)
+
+	def person(self, currency=None):
+		person = make_sales_person()
+		if currency:
+			set_payroll_bank_account(frappe.db.get_value("Sales Person", person, "employee"), currency)
+		return person
+
+	def stale_rates_not_allowed(self):
+		"""A rate counts only on its own date, so a payment on a later day finds none."""
+		frappe.db.set_single_value("Accounts Settings", "allow_stale", 0)
+		frappe.db.set_single_value("Accounts Settings", "stale_days", 1)
+		self.addCleanup(frappe.db.set_single_value, "Accounts Settings", "allow_stale", 1)
+		frappe.clear_document_cache("Accounts Settings")
+		forget_request_cache()
