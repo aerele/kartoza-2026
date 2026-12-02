@@ -20,11 +20,23 @@ def line_fields(insert_after):
 		},
 		{
 			**common,
+			# editable: the system suggests New or Renewal, the user may change it
+			"read_only": 0,
 			"fieldname": "commission_classification",
 			"label": "Classification",
 			"fieldtype": "Select",
 			"options": CLASSIFICATION_OPTIONS,
 			"insert_after": "commission_section",
+		},
+		{
+			# set by the form when the user picks the classification (also blank); never copied
+			"fieldname": "classification_by_user",
+			"label": "Classification Chosen by User",
+			"fieldtype": "Check",
+			"hidden": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"insert_after": "commission_classification",
 		},
 		{
 			**common,
@@ -56,7 +68,7 @@ def line_fields(insert_after):
 		{
 			**common,
 			"fieldname": "base_commission_amount",
-			"label": "Estimated Commission (Company Currency)",
+			"label": "Estimated Commission",
 			"fieldtype": "Currency",
 			"options": COMPANY_CURRENCY,
 			"insert_after": "commission_amount",
@@ -71,14 +83,124 @@ def line_fields(insert_after):
 	]
 
 
+def team_fields():
+	"""Net total and commission of every Sales Team row in transaction, company and employee currency.
+
+	Row detail in two columns. Only the rows of an order or invoice show it. ERPNext's Contribution and
+	Incentives form the company currency section."""
+	only_documents = "eval:in_list(['Sales Order','Sales Invoice'], doc.parenttype)"
+	common = {
+		"read_only": 1,
+		"no_copy": 1,
+		"allow_on_submit": 1,
+		"print_hide": 1,
+		"depends_on": only_documents,
+	}
+	section = {"fieldtype": "Section Break", "depends_on": only_documents}
+	column = {"fieldtype": "Column Break"}
+	amount = {**common, "fieldtype": "Currency"}
+	return [
+		{**column, "fieldname": "sales_person_column", "insert_after": "contact_no"},
+		{
+			**section,
+			"fieldname": "sales_currency_section",
+			"label": "Transaction Currency",
+			"insert_after": "allocated_percentage",
+		},
+		{
+			**amount,
+			"fieldname": "sales_net_total",
+			"label": "Net Total",
+			"options": "currency",
+			"insert_after": "sales_currency_section",
+		},
+		{**column, "fieldname": "sales_currency_column", "insert_after": "sales_net_total"},
+		{
+			**amount,
+			"fieldname": "sales_incentives",
+			"label": "Commission",
+			"options": "currency",
+			"insert_after": "sales_currency_column",
+		},
+		{
+			**section,
+			"fieldname": "company_currency_section",
+			"label": "Company Currency",
+			"insert_after": "sales_incentives",
+		},
+		{**column, "fieldname": "company_currency_column", "insert_after": "allocated_amount"},
+		{
+			**section,
+			"fieldname": "employee_currency_section",
+			"label": "Employee Currency",
+			"insert_after": "incentives",
+		},
+		{
+			**common,
+			"fieldname": "employee_currency",
+			"label": "Employee Currency",
+			"fieldtype": "Link",
+			"options": "Currency",
+			"insert_after": "employee_currency_section",
+		},
+		{
+			**amount,
+			"fieldname": "employee_net_total",
+			"label": "Employee Net Total",
+			"options": "employee_currency",
+			"insert_after": "employee_currency",
+		},
+		{**column, "fieldname": "employee_currency_column", "insert_after": "employee_net_total"},
+		{
+			**common,
+			# the user may type the rate while the document is a draft; it is frozen on submit
+			"read_only": 0,
+			"read_only_depends_on": "eval:parent.docstatus != 0",
+			"fieldname": "employee_exchange_rate",
+			"label": "Employee Exchange Rate",
+			"fieldtype": "Float",
+			"precision": "9",
+			"insert_after": "employee_currency_column",
+			"description": "",
+		},
+		{
+			**amount,
+			"fieldname": "employee_incentives",
+			"label": "Employee Commission",
+			"options": "employee_currency",
+			"insert_after": "employee_exchange_rate",
+		},
+		{
+			**amount,
+			# what the annual target counts: invoice lines made from an order are counted on the order
+			"fieldname": "employee_counted_total",
+			"label": "Employee Net Total Counted for Target",
+			"options": "employee_currency",
+			"hidden": 1,
+			"insert_after": "employee_incentives",
+		},
+		{
+			**common,
+			"read_only": 0,
+			# set by the form when the user types the rate; that rate is then kept
+			"fieldname": "employee_rate_by_user",
+			"label": "Exchange Rate Typed by User",
+			"fieldtype": "Check",
+			"hidden": 1,
+			"insert_after": "employee_counted_total",
+		},
+	]
+
+
 def header_fields(insert_after):
-	"""Order / invoice line commission totals. Hidden on print."""
-	totals = {"read_only": 1, "no_copy": 1, "print_hide": 1}
+	"""Order / invoice commission totals, kept for the app's own use and hidden from the form and print."""
+	totals = {"read_only": 1, "no_copy": 1, "print_hide": 1, "hidden": 1}
 	return [
 		{
 			"fieldname": "commission_section",
 			"label": "Sales Commission",
 			"fieldtype": "Section Break",
+			"hidden": 1,
 			"insert_after": insert_after,
 			"collapsible": 1,
 		},
@@ -98,7 +220,7 @@ def header_fields(insert_after):
 		{
 			**totals,
 			"fieldname": "base_total_commission_amount",
-			"label": "Total Commission Amount (Company Currency)",
+			"label": "Total Commission Amount",
 			"fieldtype": "Currency",
 			"options": COMPANY_CURRENCY,
 			"insert_after": "total_commission_amount",
@@ -110,7 +232,7 @@ def header_fields(insert_after):
 			"fieldtype": "Small Text",
 			"hidden": 1,
 			"insert_after": "base_total_commission_amount",
-			"description": "x1 / escalator split of this document, frozen when it is submitted",
+			"description": "",
 		},
 	]
 
@@ -120,6 +242,20 @@ CUSTOM_FIELDS = {
 	"Sales Invoice": header_fields("sales_team"),
 	"Sales Order Item": line_fields("gross_profit"),
 	"Sales Invoice Item": line_fields("base_net_amount"),
+	"Sales Team": team_fields(),
+	"Target Detail": [
+		{
+			"fieldname": "target_currency",
+			"label": "Target Currency",
+			"fieldtype": "Link",
+			"options": "Currency",
+			"insert_after": "target_amount",
+			"in_list_view": 0,
+			"columns": 0,
+			"depends_on": "eval:parent.doctype == 'Sales Person'",
+			"description": "",
+		}
+	],
 	"Item": [
 		{
 			"fieldname": "commission_percent",
@@ -154,9 +290,9 @@ STANDARD_COMMISSION_FIELDS = ("amount_eligible_for_commission", "commission_rate
 
 
 def hide_standard_commission_fields():
-	"""Keep the Sales Partner field visible and hide only ERPNext's commission figures next to it."""
+	"""Hide ERPNext's Commission section with Sales Partner; the app works commission out itself."""
 	for doctype, section in STANDARD_COMMISSION_SECTIONS.items():
-		set_hidden(doctype, section, 0)
+		set_hidden(doctype, section, 1)
 		for fieldname in STANDARD_COMMISSION_FIELDS:
 			set_hidden(doctype, fieldname, 1)
 
@@ -194,6 +330,15 @@ def make_target_distribution_optional():
 	frappe.db.set_value("Property Setter", name, "module", MODULE)
 
 
+def narrow_target_qty_column():
+	"""Sales Person Targets: Target Qty takes one grid column so Target Currency fits next to it."""
+	name = "Target Detail-target_qty-columns"
+	if frappe.db.get_value("Property Setter", name, "value") == "1":
+		return
+	make_property_setter("Target Detail", "target_qty", "columns", 1, "Int")
+	frappe.db.set_value("Property Setter", name, "module", MODULE)
+
+
 def hide_sales_team_commission_rate():
 	"""Sales Team: the Commission Rate column is not used, the incentives come from the line commission."""
 	for property_name in ("hidden", "in_list_view"):
@@ -205,7 +350,12 @@ def hide_sales_team_commission_rate():
 		frappe.db.set_value("Property Setter", name, "module", MODULE)
 
 
-REMOVED_FIELDS = {"Sales Order Item": ["commission_note"], "Sales Invoice Item": ["commission_note"]}
+REMOVED_FIELDS = {
+	"Sales Order Item": ["commission_note"],
+	"Sales Invoice Item": ["commission_note"],
+	# the currency is kept on each target row (Target Currency) instead
+	"Sales Person": ["payroll_currency"],
+}
 
 
 def remove_old_fields():

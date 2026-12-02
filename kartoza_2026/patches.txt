@@ -4,3 +4,8 @@
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
+kartoza_2026.patches.split_employee_net_total
+kartoza_2026.patches.fill_employee_incentives
+kartoza_2026.patches.fill_transaction_currency_commission
+kartoza_2026.patches.fill_employee_year_to_date
+kartoza_2026.patches.add_commission_ledger_indexes

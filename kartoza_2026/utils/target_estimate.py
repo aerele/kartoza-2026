@@ -13,8 +13,9 @@ class TargetMultipliers:
 	# frozen on submit. Invoice lines made from an order follow that order's split. No target, no Sales
 	# Team or a return means 1.
 
-	def __init__(self, doc, enabled=True):
+	def __init__(self, doc, enabled=True, throw=True):
 		self.doc = doc
+		self.throw = throw
 		self.enabled = enabled and not doc.get("is_return")
 		self.team = [(r.sales_person, flt(r.allocated_percentage)) for r in doc.get("sales_team") or []]
 		self.splits = {}
@@ -64,7 +65,7 @@ class TargetMultipliers:
 			split = stored_split(self.doc, sales_person)
 			if split is not None:
 				return split
-		return document_split(self.doc, sales_person)
+		return document_split(self.doc, sales_person, self.throw)
 
 	def order_of(self, row):
 		if row is None or self.doc.doctype != "Sales Invoice":

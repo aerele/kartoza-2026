@@ -252,3 +252,88 @@ class TestCalculation(h.CommissionTestCase):
 			self.assertEqual(flt(frappe.db.get_value("Item", item, "commission_percent")), good)
 		with self.assertRaisesRegex(frappe.ValidationError, "must be between 0 and 100"):
 			h.make_item(h.make_group(), percent=-5)
+
+	def test_classification_chosen_by_the_user_is_kept_and_its_factor_follows_the_settings(self):
+		item = h.make_item(h.make_group(), percent=10)
+		order = self.make_order(h.make_customer(), [(item, 1, 1000)], submit=False)
+		line = order.items[0]
+		self.assertEqual((line.commission_classification, flt(line.commission_factor)), ("New", 1))
+		self.assertEqual(flt(line.commission_amount), 100)
+		line.commission_classification = "Renewal"
+		line.classification_by_user = 1  # the form sets it when the user picks
+		order.save()
+		line = order.items[0]
+		# Renewal factor 0.5 from Commission Settings
+		self.assertEqual((line.commission_classification, flt(line.commission_factor)), ("Renewal", 0.5))
+		self.assertEqual(flt(line.commission_amount), 50)
+
+	def test_classification_not_chosen_by_the_user_is_worked_out_again_on_every_save(self):
+		group, customer = h.make_group(), h.make_customer()
+		item = h.make_item(group, percent=10)
+		draft = self.make_order(customer, [(item, 1, 1000)], date=h.anchor_date(5), submit=False)
+		self.assertEqual(draft.items[0].commission_classification, "New")
+		# another order of the group is submitted for an earlier date: the draft is a renewal now
+		self.make_order(customer, [(h.make_item(group, percent=10), 1, 500)], date=h.anchor_date(1))
+		draft.save()
+		line = draft.items[0]
+		self.assertEqual((line.commission_classification, flt(line.commission_factor)), ("Renewal", 0.5))
+		self.assertEqual(flt(line.commission_amount), 50)
+		# the same picked by the user stays
+		line.commission_classification = "New"
+		line.classification_by_user = 1
+		draft.save()
+		self.assertEqual(draft.items[0].commission_classification, "New")
+
+	def test_order_line_blanked_by_the_user_earns_nothing_on_its_invoice(self):
+		item, customer = h.make_item(h.make_group(), percent=10), h.make_customer()
+		order = self.make_order(customer, [(item, 1, 1000)], submit=False)
+		order.items[0].commission_classification = ""
+		order.items[0].classification_by_user = 1
+		order.save()
+		order.submit()
+		self.assertEqual(flt(order.total_commission_amount), 0)
+		invoice = p.invoice_from_order(order)
+		line = frappe.get_doc("Sales Invoice", invoice.name).items[0]
+		self.assertEqual(line.commission_classification or "", "")
+		self.assertEqual((flt(line.commission_percent), flt(line.commission_amount)), (0, 0))
+		p.pay(invoice, invoice.grand_total)
+		self.assertEqual(h.ledger(invoice.name), [])
+
+	def test_classification_cleared_by_the_user_stays_blank_with_no_rate(self):
+		item = h.make_item(h.make_group(), percent=10)
+		order = self.make_order(h.make_customer(), [(item, 1, 1000)], submit=False)
+		line = order.items[0]
+		line.commission_classification = ""
+		line.classification_by_user = 1
+		order.save()
+		line = order.items[0]
+		self.assertEqual(line.commission_classification, "")
+		self.assertEqual((flt(line.commission_percent), flt(line.commission_factor)), (0, 0))
+		self.assertEqual((flt(line.commission_amount), flt(order.total_commission_amount)), (0, 0))
+
+	def test_blank_line_not_chosen_by_the_user_is_worked_out(self):
+		item = h.make_item(h.make_group(), percent=10)
+		order = self.make_order(h.make_customer(), [(item, 1, 1000)], submit=False)
+		order.items[0].commission_classification = ""
+		order.save()
+		self.assertEqual(order.items[0].commission_classification, "New")
+		self.assertEqual(flt(order.items[0].commission_amount), 100)
+
+	def test_duplicated_order_suggests_the_classification_again(self):
+		customer = h.make_customer()
+		item = h.make_item(h.make_group(), percent=10)
+		order = self.make_order(customer, [(item, 1, 1000)], submit=False)
+		order.items[0].commission_classification = ""
+		order.items[0].classification_by_user = 1
+		order.save()
+		# Duplicate and Auto Repeat leave out no-copy fields, so the user's choice does not travel
+		copy = frappe.copy_doc(order, ignore_no_copy=False)
+		# the user fills in the dates of a duplicated order (they are not copied either)
+		copy.transaction_date = order.transaction_date
+		copy.delivery_date = order.delivery_date
+		for row in copy.items:
+			row.delivery_date = order.delivery_date
+		copy.insert(ignore_permissions=True)
+		self.assertEqual(
+			(copy.items[0].commission_classification, copy.items[0].classification_by_user), ("New", 0)
+		)

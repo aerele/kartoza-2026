@@ -315,3 +315,71 @@ class TestCreditNotes(h.CommissionTestCase):
 		self.assertEqual(self.deduction_rows(invoice), [])
 		p.refund(note)
 		self.assertEqual(self.deduction_rows(invoice), [])
+
+
+class TestCreditNotesInEmployeeCurrency(h.EmployeeCurrencyCase):
+	"""A deduction follows the employee amount of the payment it takes back, not the rate of the note date."""
+
+	def setUp(self):
+		super().setUp()
+		self.usd = self.person("USD")
+		self.d1, self.d2, self.d3 = self.next_date(), self.next_date(), self.next_date()
+		for date, rate in ((self.d1, 20), (self.d2, 10), (self.d3, 5)):
+			h.set_exchange_rate("USD", date, rate)
+
+	def sums(self, doc, **filters):
+		rows = h.ledger(doc.name, is_cancelled=("in", (0, 1)), **filters)
+		return (
+			flt(sum(r.commission_amount for r in rows), 2),
+			flt(sum(r.employee_commission_amount for r in rows), 2),
+		)
+
+	def paid_invoice(self, qty=1):
+		invoice = h.make_invoice(
+			self.customer, [(self.item, qty, 1000)], team=[(self.usd, 100)], date=self.d1
+		)
+		p.pay(invoice, 1000 * qty, date=self.d2)
+		return invoice
+
+	def test_full_credit_note_nets_to_zero_in_both_currencies(self):
+		invoice = self.paid_invoice()
+		p.make_credit_note(invoice, date=self.d3)
+		deduction = [r for r in h.ledger(invoice.name) if r.entry_type == "Credit Note Deduction"]
+		# the payment was at 10: the note at 5 must not turn the 10 USD into 20
+		self.assertEqual(
+			[(flt(r.commission_amount), flt(r.employee_commission_amount)) for r in deduction], [(-100, -10)]
+		)
+		self.assertEqual(self.sums(invoice), (0, 0))
+
+	def test_part_credit_note_takes_its_share_of_the_employee_amount(self):
+		invoice = self.paid_invoice(qty=2)
+		p.make_credit_note(invoice, {0: 1}, date=self.d3)
+		self.assertEqual(self.sums(invoice), (100, 10))
+
+	def test_cancelled_credit_note_gives_the_employee_amount_back(self):
+		invoice = self.paid_invoice()
+		note = p.make_credit_note(invoice, date=self.d3)
+		note.cancel()
+		self.assertEqual(self.sums(invoice), (100, 10))
+
+	def test_credit_note_without_an_original_looks_up_the_rate_of_its_date(self):
+		h.make_order(self.customer, [(self.item, 1, 100)], team=[(self.usd, 100)], date=self.d1)
+		note = h.make_invoice(
+			self.customer, [(self.item, -1, 1000)], team=[(self.usd, 100)], is_return=1, date=self.d3
+		)
+		self.assertEqual(self.sums(note), (-100, -20))
+
+	def test_deduction_posted_while_the_payment_rate_was_missing_is_filled_from_the_payment(self):
+		self.stale_rates_not_allowed()
+		paid = self.d2
+		frappe.db.delete("Currency Exchange", {"date": paid})
+		h.forget_request_cache()
+		invoice = h.make_invoice(self.customer, [(self.item, 1, 1000)], team=[(self.usd, 100)], date=self.d1)
+		p.pay(invoice, 1000, date=paid)
+		p.make_credit_note(invoice, date=self.d3)
+		self.assertEqual(self.sums(invoice), (0, 0))
+		h.set_exchange_rate("USD", paid, 10)
+		sync_document("Sales Invoice", invoice.name)
+		rows = {r.entry_type: flt(r.employee_commission_amount) for r in h.ledger(invoice.name)}
+		# the payment was at 10: the note at 5 must not turn the 10 USD into 20
+		self.assertEqual(rows, {"Earned": 10, "Credit Note Deduction": -10})

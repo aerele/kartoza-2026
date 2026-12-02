@@ -31,28 +31,61 @@ def get_commission_filters(ledger, slip):
 	return conditions
 
 
+def link_ledger_on_save(doc, method=None):
+	"""Salary Slip on_update: a draft holds the rows it will pay, so its Connections show them.
+
+	The rows keep their unpaid status until the slip is submitted. Rows that no longer match
+	(another period, no commission component) are released.
+	"""
+	if doc.docstatus != 0:
+		return
+	linked = frappe.get_all("Commission Ledger", filters={"salary_slip": doc.name}, fields=ROW_FIELDS)
+	matching = slip_rows(doc) if paid_commission(doc) else []
+	keep = {row.name for row in matching}
+	held = {row.name for row in linked}
+	update_rows([row for row in linked if row.name not in keep], salary_slip=None)
+	update_rows([row for row in matching if row.name not in held], salary_slip=doc.name, paid=False)
+
+
 def stamp_ledger_on_submit(doc, method=None):
 	"""Salary Slip on_submit: the rows this slip paid are locked to it."""
 	if not paid_commission(doc):
 		return
-	ledger = frappe.qb.DocType("Commission Ledger")
-	query = frappe.qb.from_(ledger).select(*ROW_FIELDS)
-	for condition in get_commission_filters(ledger, doc):
-		query = query.where(condition)
-	update_rows(query.run(as_dict=True), salary_slip=doc.name)
+	update_rows(slip_rows(doc), salary_slip=doc.name)
 
 
 def release_ledger_on_cancel(doc, method=None):
-	"""Salary Slip on_cancel: the rows are unpaid again."""
+	"""Salary Slip on_cancel and on_trash: the rows are unpaid again."""
 	rows = frappe.get_all("Commission Ledger", filters={"salary_slip": doc.name}, fields=ROW_FIELDS)
 	update_rows(rows, salary_slip=None)
 
 
-def update_rows(rows, salary_slip):
-	"""Sets the slip and the matching status on rows, one update per status."""
+def slip_rows(doc):
+	ledger = frappe.qb.DocType("Commission Ledger")
+	query = frappe.qb.from_(ledger).select(*ROW_FIELDS)
+	for condition in get_commission_filters(ledger, doc):
+		query = query.where(condition)
+	return query.run(as_dict=True)
+
+
+def submitted_slips(names):
+	"""The salary slips among these names that are submitted: only they have paid their rows."""
+	names = {name for name in names if name}
+	if not names:
+		return set()
+	filters = {"name": ["in", list(names)], "docstatus": 1}
+	slips = frappe.get_all("Salary Slip", filters=filters, pluck="name")
+	return set(slips)
+
+
+def update_rows(rows, salary_slip, paid=True):
+	"""Sets the slip and the matching status on rows, one update per status.
+
+	paid=False links a draft slip: the row keeps its unpaid status.
+	"""
 	by_status = {}
 	for row in rows:
-		row.salary_slip = salary_slip
+		row.salary_slip = salary_slip if paid else None
 		by_status.setdefault(status_of(row), []).append(row.name)
 	ledger = frappe.qb.DocType("Commission Ledger")
 	for status, names in by_status.items():

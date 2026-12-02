@@ -134,3 +134,47 @@ class TestPayroll(h.CommissionTestCase):
 		name = frappe.db.get_value("Commission Ledger", {"employee": self.employee}, "name")
 		frappe.db.set_value("Commission Ledger", name, "company", "Wrong Company")
 		self.assertIsNone(pr.commission_row(self.april_slip()))
+
+
+class TestPayrollOfAnEmployeeInAnotherCurrency(h.EmployeeCurrencyCase):
+	"""The slip pays the company currency commission, whatever the employee amounts are."""
+
+	def setUp(self):
+		super().setUp()
+		pr.make_component(pr.COMMISSION_COMPONENT, "TSC", remove_if_zero=1)
+		pr.ensure_holiday_list()
+		pr.ensure_payroll_period()
+		h.set_settings(commission_salary_component=pr.COMMISSION_COMPONENT)
+		self.usd = self.person("USD")
+		self.employee = frappe.db.get_value("Sales Person", self.usd, "employee")
+		pr.make_structure_assignment(self.employee)
+		self.day = h.date_in(0, "04-10")
+		h.set_exchange_rate("USD", self.day, 20)
+
+	def paid_invoice(self, amount, date):
+		invoice = h.make_invoice(self.customer, [(self.item, 1, amount)], date=date, team=[(self.usd, 100)])
+		return invoice, p.pay(invoice, amount, date=date)
+
+	def test_slip_pays_the_company_currency_commission(self):
+		self.paid_invoice(1000, self.day)
+		row = frappe.get_all(
+			"Commission Ledger", filters={"employee": self.employee}, fields=["employee_commission_amount"]
+		)[0]
+		self.assertEqual(flt(row.employee_commission_amount), 5)
+		slip = pr.make_slip(self.employee, *APRIL, submit=True)
+		self.assertEqual(flt(pr.commission_row(slip).amount), 100)
+
+	def test_payment_cancelled_after_the_slip_nets_to_zero_in_employee_currency(self):
+		_invoice, payment = self.paid_invoice(1000, self.day)
+		pr.make_slip(self.employee, *APRIL, submit=True)
+		# the reversal is dated today: its employee amount follows the payment, not today's rate
+		h.set_exchange_rate("USD", nowdate(), 10)
+		payment.cancel()
+		rows = frappe.get_all(
+			"Commission Ledger",
+			filters={"employee": self.employee},
+			fields=["commission_amount", "employee_commission_amount", "entry_type"],
+		)
+		self.assertEqual(sorted(r.entry_type for r in rows), ["Earned", "Reversal"])
+		self.assertEqual(flt(sum(r.commission_amount for r in rows), 2), 0)
+		self.assertEqual(flt(sum(r.employee_commission_amount for r in rows), 2), 0)

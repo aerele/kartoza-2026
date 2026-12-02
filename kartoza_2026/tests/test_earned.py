@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import flt
+from frappe.utils import flt, nowdate
 
 from kartoza_2026.tests import helpers as h
 from kartoza_2026.tests import payment_helpers as p
@@ -184,3 +184,96 @@ class TestEarnedOnPayment(h.CommissionTestCase):
 		self.assertEqual((rows[1].earned_amount, rows[1].entry_type), (0, "Earned"))
 		sync_document("Sales Invoice", invoice.name)
 		self.assertEqual(len(self.rows(invoice)), 2)
+
+
+class TestAdvanceInEmployeeCurrency(h.EmployeeCurrencyCase):
+	"""Advances, corrections and fills of the employee amount."""
+
+	def test_advance_moved_from_order_to_invoice_keeps_its_employee_amount(self):
+		usd = self.person("USD")
+		d1, d2, d3 = self.next_date(), self.next_date(), self.next_date()
+		for date, rate in ((d1, 20), (d2, 10), (d3, 5)):
+			h.set_exchange_rate("USD", date, rate)
+		order = h.make_order(self.customer, [(self.item, 1, 1000)], team=[(usd, 100)], date=d1)
+		p.pay(order, 1000, date=d2)
+		self.assertEqual([flt(r.employee_commission_amount) for r in h.ledger(order.name)], [10])
+		invoice = p.invoice_from_order(order, date=d3, submit=False)
+		invoice.set_advances()
+		invoice.save()
+		invoice.submit()
+		moved = [r for r in h.ledger(invoice.name) if r.entry_type == "Advance Adjustment"]
+		# the payment was at 10, not the 5 of the day it moved
+		self.assertEqual([flt(r.employee_commission_amount) for r in moved], [10])
+		self.assertEqual(flt(sum(r.employee_commission_amount for r in h.ledger(order.name)), 2), 0)
+		self.assertEqual(flt(sum(r.commission_amount for r in h.ledger(order.name)), 2), 0)
+
+	def restate_payment(self, payment, factor):
+		"""The payment is restated at another rate in the Payment Ledger."""
+		frappe.db.sql(
+			"update `tabPayment Ledger Entry` set amount = amount * %s where voucher_no = %s",
+			(factor, payment.name),
+		)
+
+	def usd_invoice_with_payment(self, price, invoiced, paid_on):
+		usd = self.person("USD")
+		invoice = h.make_invoice(
+			h.make_customer("USD"),
+			[(self.item, 1, price)],
+			team=[(usd, 100)],
+			currency="USD",
+			rate=17,
+			date=invoiced,
+		)
+		return invoice, p.pay(invoice, price, date=paid_on, rate=17)
+
+	def test_changed_payment_rate_posts_a_correcting_row_in_employee_currency(self):
+		first, paid = self.next_date(), self.next_date()
+		h.set_exchange_rate("USD", first, 20)
+		h.set_exchange_rate("USD", paid, 10)
+		invoice, payment = self.usd_invoice_with_payment(10000, first, paid)
+		self.restate_payment(payment, 18 / 17)
+		sync_document("Sales Invoice", invoice.name)
+		rows = h.ledger(invoice.name)
+		self.assertEqual([flt(r.commission_amount) for r in rows], [17000, 1000])
+		# the correction keeps the ratio of the row it corrects: 1700 USD for 17000
+		self.assertEqual([flt(r.employee_commission_amount) for r in rows], [1700, 100])
+		self.assertEqual((rows[1].employee_currency, flt(rows[1].employee_exchange_rate)), ("USD", 10))
+
+	def test_correcting_row_posted_without_a_rate_is_filled_by_the_ratio_of_its_group(self):
+		self.stale_rates_not_allowed()
+		first, paid = self.next_date(), self.next_date()
+		h.set_exchange_rate("USD", first, 20)
+		# ERPNext builds the Payment Entry with the rate of today
+		h.set_exchange_rate("USD", nowdate(), 17)
+		invoice, payment = self.usd_invoice_with_payment(1006, first, paid)
+		self.restate_payment(payment, 20 / 17)
+		sync_document("Sales Invoice", invoice.name)
+		self.assertEqual([flt(r.employee_commission_amount) for r in h.ledger(invoice.name)], [0, 0])
+		h.set_exchange_rate("USD", paid, 13)
+		sync_document("Sales Invoice", invoice.name)
+		rows = h.ledger(invoice.name)
+		self.assertEqual([flt(r.commission_amount) for r in rows], [1710.2, 301.8])
+		# 301.8 at the ratio 131.55 / 1710.2 is 23.21, at the rate of the day 13 it would be 23.22
+		self.assertEqual([flt(r.employee_commission_amount) for r in rows], [131.55, 23.21])
+
+	def test_advance_moved_while_the_rate_was_missing_is_filled_from_the_order_rows(self):
+		self.stale_rates_not_allowed()
+		usd = self.person("USD")
+		d1, paid, d3 = self.next_date(), self.next_date(), self.next_date()
+		for date, rate in ((d1, 20), (d3, 5)):
+			h.set_exchange_rate("USD", date, rate)
+		order = h.make_order(self.customer, [(self.item, 1, 1000)], team=[(usd, 100)], date=d1)
+		p.pay(order, 1000, date=paid)
+		invoice = p.invoice_from_order(order, date=d3, submit=False)
+		invoice.set_advances()
+		invoice.save()
+		invoice.submit()
+		self.assertEqual([flt(r.employee_commission_amount) for r in h.ledger(invoice.name)], [0])
+		h.set_exchange_rate("USD", paid, 10)
+		sync_document("Sales Order", order.name)
+		sync_document("Sales Invoice", invoice.name)
+		# the payment was at 10, not the 5 of the day the advance moved
+		self.assertEqual([flt(r.employee_commission_amount) for r in h.ledger(invoice.name)], [10])
+		orders = h.ledger(order.name)
+		self.assertEqual(flt(sum(r.employee_commission_amount for r in orders), 2), 0)
+		self.assertEqual(flt(sum(r.commission_amount for r in orders), 2), 0)

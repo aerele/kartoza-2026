@@ -49,6 +49,7 @@ doctype_js = {
 	"Customer": ["public/js/sales_team.js", "public/js/customer.js"],
 	"Sales Order": ["public/js/sales_team.js", "public/js/commission.js"],
 	"Sales Invoice": ["public/js/sales_team.js", "public/js/commission.js"],
+	"Sales Person": "public/js/sales_person.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
@@ -173,6 +174,15 @@ after_migrate = "kartoza_2026.setup.install.after_migrate"
 doc_events = {
 	"Item": {"validate": "kartoza_2026.utils.rates.validate_item_percent"},
 	"Customer": {"validate": "kartoza_2026.utils.sales_team.validate_sales_person_not_group"},
+	"Sales Person": {"validate": "kartoza_2026.utils.target_currency.fill_target_currency"},
+	"Currency Exchange Settings": {
+		"on_update": "kartoza_2026.utils.target_currency.forget_all_missing_rates"
+	},
+	"Accounts Settings": {"on_update": "kartoza_2026.utils.target_currency.forget_all_missing_rates"},
+	"Currency Exchange": {
+		"after_insert": "kartoza_2026.utils.sync.fill_after_rate",
+		"on_update": "kartoza_2026.utils.sync.fill_after_rate",
+	},
 	"Advance Payment Ledger Entry": {"on_update": "kartoza_2026.utils.sync.sync_on_advance"},
 	"Payment Entry": {
 		"on_submit": [
@@ -195,8 +205,10 @@ doc_events = {
 		],
 	},
 	"Salary Slip": {
+		"on_update": "kartoza_2026.utils.payroll.link_ledger_on_save",
 		"on_submit": "kartoza_2026.utils.payroll.stamp_ledger_on_submit",
 		"on_cancel": "kartoza_2026.utils.payroll.release_ledger_on_cancel",
+		"on_trash": "kartoza_2026.utils.payroll.release_ledger_on_cancel",
 	},
 	"Sales Order": {
 		"before_submit": "kartoza_2026.utils.target_sales.freeze_split",
