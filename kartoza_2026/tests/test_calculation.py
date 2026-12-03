@@ -337,3 +337,69 @@ class TestCalculation(h.CommissionTestCase):
 		self.assertEqual(
 			(copy.items[0].commission_classification, copy.items[0].classification_by_user), ("New", 0)
 		)
+
+	def unclassified_order(self, **extra):
+		"""An order of one item of a group that is not classified, at 10% of 1000."""
+		h.set_settings(factors=(2.0, 0.5))
+		item = h.make_item(h.make_group(applicable=0), percent=10)
+		return item, self.make_order(h.make_customer(), [(item, 1, 1000)], **extra)
+
+	def test_classified_group_keeps_the_new_factor(self):
+		item = h.make_item(h.make_group(), percent=10)
+		h.set_settings(factors=(2.0, 0.5))
+		line = self.make_order(h.make_customer(), [(item, 1, 1000)]).items[0]
+		self.assertEqual((line.commission_classification, flt(line.commission_factor)), ("New", 2))
+		self.assertEqual((line.classification_not_applicable, flt(line.commission_amount)), (0, 200))
+
+	def test_unclassified_group_earns_at_factor_one_with_no_classification(self):
+		_item, order = self.unclassified_order()
+		line = order.items[0]
+		self.assertEqual((line.commission_classification or "", flt(line.commission_factor)), ("", 1))
+		self.assertEqual((line.classification_not_applicable, flt(line.commission_percent)), (1, 10))
+		self.assertEqual((flt(line.commission_amount), flt(order.total_commission_amount)), (100, 100))
+
+	def test_classification_picked_on_an_unclassified_line_is_ignored(self):
+		_item, order = self.unclassified_order(submit=False)
+		order.items[0].commission_classification = "New"
+		order.items[0].classification_by_user = 1
+		order.save()
+		line = order.items[0]
+		self.assertEqual((line.commission_classification or "", line.classification_by_user), ("", 0))
+		self.assertEqual((flt(line.commission_factor), flt(line.commission_amount)), (1, 100))
+
+	def test_invoice_from_an_unclassified_order_keeps_the_flag_and_amount(self):
+		_item, order = self.unclassified_order()
+		line = p.invoice_from_order(order).items[0]
+		self.assertEqual((line.classification_not_applicable, line.commission_classification or ""), (1, ""))
+		self.assertEqual((flt(line.commission_factor), flt(line.commission_amount)), (1, 100))
+
+	def test_direct_invoice_of_an_unclassified_group_earns_at_factor_one(self):
+		h.set_settings(factors=(2.0, 0.5))
+		item = h.make_item(h.make_group(applicable=0), percent=10)
+		line = self.make_invoice(h.make_customer(), [(item, 1, 1000)]).items[0]
+		self.assertEqual((line.classification_not_applicable, flt(line.commission_amount)), (1, 100))
+
+	def test_submitted_order_keeps_its_rule_when_the_group_is_ticked_later_and_a_draft_follows(self):
+		item, order = self.unclassified_order()
+		draft = self.make_order(h.make_customer(), [(item, 1, 1000)], submit=False)
+		group = frappe.db.get_value("Item", item, "item_group")
+		frappe.db.set_value("Item Group", group, "classification_applicable", 1)
+		changes = [{"docname": order.items[0].name, "item_code": item, "qty": 2, "rate": 1000}]
+		update_child_qty_rate("Sales Order", json.dumps(changes), order.name)
+		line = order.reload().items[0]
+		self.assertEqual((line.classification_not_applicable, line.commission_classification or ""), (1, ""))
+		self.assertEqual((flt(line.commission_factor), flt(line.commission_amount)), (1, 200))
+		draft.save()
+		line = draft.items[0]
+		self.assertEqual((line.classification_not_applicable, line.commission_classification), (0, "New"))
+		self.assertEqual((flt(line.commission_factor), flt(line.commission_amount)), (2, 200))
+
+	def test_group_without_the_box_ticked_by_default(self):
+		group = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": h.unique("CG"),
+				"parent_item_group": "All Item Groups",
+			}
+		)
+		self.assertEqual(group.insert(ignore_permissions=True).classification_applicable, 0)

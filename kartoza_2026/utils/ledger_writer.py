@@ -207,6 +207,7 @@ class LedgerWriter:
 			payment_name=entry.payment_name,
 			credit_note=entry.credit_note,
 			classification=entry.classification,
+			classification_not_applicable=entry.get("classification_not_applicable") or 0,
 			commission_percent=entry.commission_percent,
 			currency=entry.currency,
 			sales_date=entry.get("sales_date"),

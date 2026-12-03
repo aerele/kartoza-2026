@@ -196,7 +196,8 @@ def set_settings(factors=None, **values):
 	frappe.clear_document_cache("Commission Settings", "Commission Settings")
 
 
-def make_group(parent="All Item Groups", name=None):
+def make_group(parent="All Item Groups", name=None, applicable=1):
+	"""A new Item Group. Classified (New / Renewal) unless applicable=0."""
 	return (
 		frappe.get_doc(
 			{
@@ -204,6 +205,7 @@ def make_group(parent="All Item Groups", name=None):
 				"item_group_name": name or unique("CG"),
 				"parent_item_group": parent,
 				"is_group": 1,
+				"classification_applicable": applicable,
 			}
 		)
 		.insert(ignore_permissions=True)
@@ -277,21 +279,24 @@ def make_employee():
 
 
 def make_sales_person(employee=True, rate=None):
-	"""A salesperson linked to a new Employee, unless employee=False. rate: ERPNext commission rate."""
-	return (
+	"""A salesperson linked to a new Employee. employee=False: one as saved before the Employee was required."""
+	name = (
 		frappe.get_doc(
 			{
 				"doctype": "Sales Person",
 				"sales_person_name": unique("SP"),
 				"parent_sales_person": "Sales Team",
 				"is_group": 0,
-				"employee": make_employee() if employee else None,
+				"employee": make_employee(),
 				"commission_rate": str(rate) if rate is not None else "",
 			}
 		)
 		.insert(ignore_permissions=True)
 		.name
 	)
+	if not employee:
+		frappe.db.set_value("Sales Person", name, {"employee": None, "employee_name": None})
+	return name
 
 
 def make_distribution():

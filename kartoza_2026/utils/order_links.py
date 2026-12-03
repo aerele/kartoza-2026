@@ -23,7 +23,12 @@ class OrderLinks:
 		"""Classification, %, factor and source of the order line an invoice line was made from."""
 		line = self.order_lines.get(row.get("so_detail"))
 		# a blank line the user cleared stays blank; one that was never classified is worked out
-		return line if line and (line.commission_classification or line.classification_by_user) else None
+		stored = line and (
+			line.commission_classification
+			or line.classification_by_user
+			or line.classification_not_applicable
+		)
+		return line if stored else None
 
 	def find_cart_orders(self):
 		if self.doc.doctype != "Sales Invoice":
@@ -54,6 +59,7 @@ class OrderLinks:
 				"commission_percent",
 				"commission_factor",
 				"classification_by_user",
+				"classification_not_applicable",
 			],
 		)
 		for line in lines:

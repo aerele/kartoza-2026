@@ -173,8 +173,14 @@ after_migrate = "kartoza_2026.setup.install.after_migrate"
 
 doc_events = {
 	"Item": {"validate": "kartoza_2026.utils.rates.validate_item_percent"},
+	"Employee": {"on_update": "kartoza_2026.utils.sales_person_title.sync_employee_name"},
 	"Customer": {"validate": "kartoza_2026.utils.sales_team.validate_sales_person_not_group"},
-	"Sales Person": {"validate": "kartoza_2026.utils.target_currency.fill_target_currency"},
+	"Sales Person": {
+		"validate": [
+			"kartoza_2026.utils.target_currency.fill_target_currency",
+			"kartoza_2026.utils.sales_person_title.validate_employee",
+		]
+	},
 	"Currency Exchange Settings": {
 		"on_update": "kartoza_2026.utils.target_currency.forget_all_missing_rates"
 	},

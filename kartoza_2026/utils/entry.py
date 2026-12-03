@@ -14,6 +14,7 @@ CARRIED_FIELDS = (
 	"payment_name",
 	"credit_note",
 	"classification",
+	"classification_not_applicable",
 	"commission_percent",
 	"currency",
 	"sales_date",

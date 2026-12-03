@@ -5,6 +5,7 @@ def clear_line(row):
 	row.commission_classification = ""
 	row.commission_percent = 0
 	row.commission_factor = 0
+	row.classification_not_applicable = 0
 	row.commission_amount = 0
 	row.base_commission_amount = 0
 	row.target_multiplier = ""
@@ -60,5 +61,6 @@ def set_totals(doc):
 def has_stored_commission(doc):
 	"""False for a document made before the app existed: no line was ever classified."""
 	return bool(
-		flt(doc.get("total_commission_amount")) or any(r.commission_classification for r in doc.items)
+		flt(doc.get("total_commission_amount"))
+		or any(r.commission_classification or r.get("classification_not_applicable") for r in doc.items)
 	)

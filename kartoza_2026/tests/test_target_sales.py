@@ -334,6 +334,96 @@ class TestEmployeeCurrency(h.EmployeeCurrencyCase):
 		self.assertEqual(amounts("allocated_amount", "incentives"), (2000, 200))
 		self.assertEqual(amounts("employee_net_total", "employee_incentives"), (80, 8))
 
+	def test_net_totals_of_a_row_count_only_the_lines_that_grant_commission(self):
+		eur, plain = self.person("EUR"), h.make_item(self.group, grant=0)
+		date = self.next_date()
+		h.set_exchange_rate("USD", date, 20)
+		h.set_exchange_rate("EUR", date, 25)
+		# sold in USD at 20 to the rand: the $100 line grants commission, the $50 line does not
+		order = h.make_order(
+			h.make_customer("USD"),
+			[(self.item, 1, 100), (plain, 1, 50)],
+			team=[(eur, 50), (self.person("USD"), 50)],
+			date=date,
+			rate=20,
+			currency="USD",
+		)
+		row = frappe.get_doc("Sales Order", order.name).sales_team[0]
+		amounts = lambda *fields: tuple(flt(row.get(f), 2) for f in fields)  # noqa: E731
+		# half of the eligible $100: $50, R1,000, EUR 40
+		self.assertEqual(amounts("sales_net_total", "allocated_amount", "employee_net_total"), (50, 1000, 40))
+		self.assertEqual(amounts("sales_incentives", "incentives", "employee_incentives"), (5, 100, 4))
+
+	def test_preview_returns_the_net_totals_of_the_eligible_lines_after_a_line_is_added(self):
+		person = self.person("EUR")
+		item = lambda name, amount, grant: {  # noqa: E731
+			"doctype": "Sales Order Item",
+			"name": name,
+			"item_code": self.item,
+			"item_group": self.group,
+			"grant_commission": grant,
+			"net_amount": amount,
+			"base_net_amount": amount * 20,
+		}
+		args = {
+			"doctype": "Sales Order",
+			"customer": self.customer,
+			"company": h.COMPANY,
+			"transaction_date": h.ANCHOR,
+			"currency": "USD",
+			"conversion_rate": 20,
+			"items": [item("row1", 100, 1)],
+			"sales_team": [
+				{"sales_person": person, "allocated_percentage": 100, "employee_exchange_rate": 25},
+			],
+		}
+		first = get_line_commission(json.dumps(args))["team"][0]
+		self.assertEqual(
+			(first["sales_net_total"], first["allocated_amount"], first["employee_net_total"]),
+			(100, 2000, 80),
+		)
+		args["items"] += [item("row2", 100, 1), item("row3", 70, 0)]
+		second = get_line_commission(json.dumps(args))["team"][0]
+		self.assertEqual(
+			(second["sales_net_total"], second["allocated_amount"], second["employee_net_total"]),
+			(200, 4000, 160),
+		)
+		self.assertEqual((second["sales_incentives"], second["employee_incentives"]), (20, 16))
+
+	def test_a_row_whose_salesperson_is_cleared_shows_no_amounts(self):
+		args = {
+			"doctype": "Sales Order",
+			"customer": self.customer,
+			"company": h.COMPANY,
+			"transaction_date": h.ANCHOR,
+			"items": [
+				{
+					"doctype": "Sales Order Item",
+					"name": "row1",
+					"item_code": self.item,
+					"item_group": self.group,
+					"grant_commission": 1,
+					"net_amount": 1000,
+					"base_net_amount": 1000,
+				}
+			],
+			"sales_team": [{"sales_person": self.person("ZAR"), "allocated_percentage": 100}],
+		}
+		self.assertGreater(get_line_commission(json.dumps(args))["incentives"][0], 0)
+		args["sales_team"][0]["sales_person"] = ""
+		result = get_line_commission(json.dumps(args))
+		row = result["team"][0]
+		self.assertEqual(result["incentives"], [0])
+		self.assertEqual(
+			(
+				row["allocated_amount"],
+				row["sales_net_total"],
+				row["sales_incentives"],
+				row["employee_net_total"],
+			),
+			(0, 0, 0, 0),
+		)
+
 	def test_usd_salesperson_crosses_a_usd_target_with_orders_at_their_own_rates(self):
 		person = self.person("USD")
 		first, second = self.next_date(), self.next_date()

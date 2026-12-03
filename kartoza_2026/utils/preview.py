@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from kartoza_2026.utils.sales_team import preview_employee_amounts
 from kartoza_2026.utils.target_currency import without_error_logs
 from kartoza_2026.utils.validation import calculate_commission
 
@@ -22,6 +23,7 @@ def get_line_commission(doc: str):
 			row.item_group = frappe.get_cached_value("Item", row.item_code, "item_group")
 	with without_error_logs():
 		calculate_commission(document, throw=False)
+		preview_employee_amounts(document)
 	return {
 		"lines": [
 			{
@@ -29,6 +31,7 @@ def get_line_commission(doc: str):
 				"commission_classification": row.commission_classification or "",
 				"commission_percent": flt(row.commission_percent),
 				"commission_factor": flt(row.commission_factor),
+				"classification_not_applicable": row.get("classification_not_applicable") or 0,
 				"commission_amount": flt(row.commission_amount),
 				"base_commission_amount": flt(row.base_commission_amount),
 				"target_multiplier": row.target_multiplier or "",
@@ -37,7 +40,13 @@ def get_line_commission(doc: str):
 		],
 		"incentives": [flt(row.incentives) for row in document.get("sales_team") or []],
 		"team": [
-			{"sales_net_total": flt(row.sales_net_total), "sales_incentives": flt(row.sales_incentives)}
+			{
+				"allocated_amount": flt(row.allocated_amount),
+				"sales_net_total": flt(row.sales_net_total),
+				"sales_incentives": flt(row.sales_incentives),
+				"employee_net_total": flt(row.employee_net_total),
+				"employee_incentives": flt(row.employee_incentives),
+			}
 			for row in document.get("sales_team") or []
 		],
 		"total_commission_amount": flt(document.total_commission_amount),
