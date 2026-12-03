@@ -5,6 +5,7 @@
 		"commission_classification",
 		"commission_percent",
 		"commission_factor",
+		"classification_not_applicable",
 		"commission_amount",
 		"base_commission_amount",
 		"target_multiplier",
@@ -122,6 +123,8 @@
 			item_code(frm, cdt, cdn) {
 				locals[cdt][cdn].commission_classification = "";
 				locals[cdt][cdn].classification_by_user = 0;
+				// the preview sets it again when the new item's group is not classified
+				locals[cdt][cdn].classification_not_applicable = 0;
 			},
 			commission_classification(frm, cdt, cdn) {
 				// the user's choice is kept, also a blank one; the server fills % and factor from it
@@ -239,7 +242,7 @@
 				// formatted with its own currency: a dialog's Currency field would fall back to the system currency
 				fieldtype: "Data",
 				fieldname: "employee_commission",
-				label: `${__("Employee Commission")} (${currency})`,
+				label: `${__("Commission in Employee Currency")} (${currency})`,
 				default: format_currency(
 					rows.reduce((total, row) => total + flt(row.employee_incentives), 0),
 					currency
@@ -254,17 +257,22 @@
 		// commission and the annual target belong to the salesperson, so there is nothing to show without one
 		if (!(frm.doc.sales_team || []).some((row) => row.sales_person)) return;
 		const lines = (frm.doc.items || [])
-			.filter((row) => row.commission_classification)
+			.filter((row) => row.commission_classification || row.classification_not_applicable)
 			.map((row) => ({
 				row_no: row.idx,
 				item_code: row.item_code,
 				item_group: row.item_group,
-				classification: row.commission_classification,
-				factor: row.commission_factor,
+				classification: row.classification_not_applicable ? "" : row.commission_classification,
+				factor: row.classification_not_applicable ? null : row.commission_factor,
 				commission_amount: row.commission_amount,
 				currency: frm.doc.currency,
 			}));
 		if (!lines.length) return;
+		// no line of an Item Group with classification: the Classification and Factor columns are left out
+		const classified = (frm.doc.items || []).some(
+			(row) => row.commission_classification && !row.classification_not_applicable
+		);
+		const unclassified_only = ["classification", "factor"];
 		const dialog = new frappe.ui.Dialog({
 			title: __("Sales Commission"),
 			indicator: "blue",
@@ -339,7 +347,7 @@
 							options: "Currency",
 							hidden: 1,
 						},
-					],
+					].filter((field) => classified || !unclassified_only.includes(field.fieldname)),
 				},
 				{ fieldtype: "Section Break" },
 				// a Currency field's options name the field that holds its currency
@@ -353,7 +361,7 @@
 				{
 					fieldtype: "Currency",
 					fieldname: "total_commission_amount",
-					label: `${__("Total Commission Amount")} (${frm.doc.currency})`,
+					label: `${__("Commission in Transaction Currency")} (${frm.doc.currency})`,
 					options: "currency",
 					default: frm.doc.total_commission_amount,
 					read_only: 1,
@@ -362,7 +370,7 @@
 				{
 					fieldtype: "Currency",
 					fieldname: "base_total_commission_amount",
-					label: `${__("Total Commission Amount")} (${erpnext.get_currency(frm.doc.company)})`,
+					label: `${__("Commission in Company Currency")} (${erpnext.get_currency(frm.doc.company)})`,
 					options: "Company:company:default_currency",
 					default: frm.doc.base_total_commission_amount,
 					read_only: 1,

@@ -26,6 +26,7 @@ class CreditNoteLines:
 			row.commission_classification = line.commission_classification or ""
 			row.commission_percent = flt(line.commission_percent)
 			row.commission_factor = flt(line.commission_factor)
+			row.classification_not_applicable = line.get("classification_not_applicable") or 0
 			# a return takes back the parts of the invoice line the ledger takes it from, else its multiplier
 			parts = splits.take(line, abs(flt(row.base_net_amount)))
 			if parts:

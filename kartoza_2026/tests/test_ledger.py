@@ -211,6 +211,19 @@ class TestLedgerAndSafety(h.CommissionTestCase):
 			(result["total_commission_amount"], result["base_total_commission_amount"]), (10, 10)
 		)
 
+	def test_preview_of_an_unclassified_line_shows_factor_one_and_the_flag(self):
+		h.set_settings(factors=(2.0, 0.5))
+		args = json.loads(self.preview_args(h.make_customer()))
+		item = h.make_item(h.make_group(applicable=0), percent=10)
+		args["items"][0]["item_code"] = item
+		args["items"][0]["classification_by_user"] = 1
+		args["items"][0]["commission_classification"] = "New"
+		result = get_line_commission(json.dumps(args))
+		line = result["lines"][0]
+		self.assertEqual((line["commission_classification"], line["classification_not_applicable"]), ("", 1))
+		self.assertEqual((line["commission_factor"], line["commission_amount"]), (1, 10))
+		self.assertEqual(result["total_commission_amount"], 10)
+
 	def test_preview_takes_the_item_group_from_the_item(self):
 		args = json.loads(self.preview_args(h.make_customer()))
 		args["items"][0]["item_group"] = "All Item Groups"
@@ -329,6 +342,15 @@ class TestLedgerAndSafety(h.CommissionTestCase):
 		frappe.set_user(email)
 		with self.assertRaises(frappe.PermissionError):
 			get_line_commission(self.preview_args(h.make_customer()))
+
+	def test_payment_on_an_unclassified_line_posts_commission_without_a_factor(self):
+		h.set_settings(factors=(2.0, 0.5))
+		item = h.make_item(h.make_group(applicable=0), percent=10)
+		invoice = h.make_invoice(h.make_customer(), [(item, 1, 1000)], team=[(h.make_sales_person(), 100)])
+		p.pay(invoice, 1000)
+		row = h.ledger(invoice.name)[0]
+		self.assertEqual((row.classification or "", row.classification_not_applicable), ("", 1))
+		self.assertEqual((flt(row.commission_factor), flt(row.commission_amount)), (1, 100))
 
 
 class TestEmployeeLedger(h.EmployeeCurrencyCase):

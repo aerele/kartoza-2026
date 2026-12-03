@@ -316,6 +316,20 @@ class TestCreditNotes(h.CommissionTestCase):
 		p.refund(note)
 		self.assertEqual(self.deduction_rows(invoice), [])
 
+	def test_credit_note_on_an_unclassified_line_takes_back_at_factor_one(self):
+		h.set_settings(factors=(2.0, 0.5))
+		item = h.make_item(h.make_group(applicable=0), percent=5)
+		invoice = h.make_invoice(h.make_customer(), [(item, 10, 1000)], team=self.team)
+		p.pay(invoice, 10000)
+		note = p.make_credit_note(invoice, {0: 4})
+		line = note.items[0]
+		self.assertEqual((line.classification_not_applicable, flt(line.commission_factor)), (1, 1))
+		self.assertEqual(self.total(invoice), 300)
+		deduction = [r for r in h.ledger(invoice.name) if r.entry_type == "Credit Note Deduction"]
+		self.assertEqual(
+			[(r.classification_not_applicable, flt(r.commission_amount)) for r in deduction], [(1, -200)]
+		)
+
 
 class TestCreditNotesInEmployeeCurrency(h.EmployeeCurrencyCase):
 	"""A deduction follows the employee amount of the payment it takes back, not the rate of the note date."""

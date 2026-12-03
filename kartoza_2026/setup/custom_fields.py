@@ -5,6 +5,8 @@ from frappe.custom.doctype.property_setter.property_setter import make_property_
 MODULE = "Kartoza 2026"
 CLASSIFICATION_OPTIONS = "\nNew\nRenewal"
 COMPANY_CURRENCY = "Company:company:default_currency"
+# a line of a group that is not classified shows neither field
+CLASSIFIED_ONLY = "eval:!doc.classification_not_applicable"
 
 
 def line_fields(insert_after):
@@ -17,6 +19,8 @@ def line_fields(insert_after):
 			"fieldtype": "Section Break",
 			"insert_after": insert_after,
 			"collapsible": 1,
+			# an item without Grant Commission earns nothing, so its line shows no Commission section
+			"depends_on": "eval:doc.grant_commission",
 		},
 		{
 			**common,
@@ -26,6 +30,7 @@ def line_fields(insert_after):
 			"label": "Classification",
 			"fieldtype": "Select",
 			"options": CLASSIFICATION_OPTIONS,
+			"depends_on": CLASSIFIED_ONLY,
 			"insert_after": "commission_section",
 		},
 		{
@@ -39,6 +44,17 @@ def line_fields(insert_after):
 			"insert_after": "commission_classification",
 		},
 		{
+			# set by the server when the line's Item Group is not classified: factor 1, no classification
+			"fieldname": "classification_not_applicable",
+			"label": "Classification Not Applicable",
+			"fieldtype": "Check",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"insert_after": "classification_by_user",
+		},
+		{
 			**common,
 			"fieldname": "commission_percent",
 			"label": "Commission %",
@@ -50,6 +66,7 @@ def line_fields(insert_after):
 			"fieldname": "commission_factor",
 			"label": "Classification Factor",
 			"fieldtype": "Float",
+			"depends_on": CLASSIFIED_ONLY,
 			"insert_after": "commission_percent",
 		},
 		{
@@ -256,6 +273,26 @@ CUSTOM_FIELDS = {
 			"description": "",
 		}
 	],
+	"Sales Person": [
+		{
+			"fieldname": "employee_name",
+			"label": "Employee Name",
+			"fieldtype": "Data",
+			"fetch_from": "employee.employee_name",
+			"read_only": 1,
+			"in_list_view": 1,
+			"insert_after": "employee",
+		}
+	],
+	"Item Group": [
+		{
+			"fieldname": "classification_applicable",
+			"label": "Is Classification Factor Applicable",
+			"fieldtype": "Check",
+			"default": "0",
+			"insert_after": "is_group",
+		}
+	],
 	"Item": [
 		{
 			"fieldname": "commission_percent",
@@ -347,6 +384,27 @@ def hide_sales_team_commission_rate():
 		if frappe.db.get_value("Property Setter", name, "value") == value:
 			continue
 		make_property_setter("Sales Team", "commission_rate", property_name, int(value), "Check")
+		frappe.db.set_value("Property Setter", name, "module", MODULE)
+
+
+# (field, property, value, type): the Sales Person shows its Employee's full name wherever it is linked
+SALES_PERSON_PROPERTIES = [
+	(None, "title_field", "employee_name", "Data"),
+	(None, "show_title_field_in_link", 1, "Check"),
+	(None, "search_fields", "parent_sales_person,employee_name", "Data"),
+	("employee", "mandatory_depends_on", "eval:!doc.is_group", "Data"),
+]
+
+
+def set_sales_person_title():
+	"""Sales Person: titled by the Employee's name (the record id stays) and the Employee required, except on groups."""
+	for fieldname, property_name, value, property_type in SALES_PERSON_PROPERTIES:
+		name = f"Sales Person-{fieldname or 'main'}-{property_name}"
+		if frappe.db.get_value("Property Setter", name, "value") == str(value):
+			continue
+		make_property_setter(
+			"Sales Person", fieldname, property_name, value, property_type, for_doctype=not fieldname
+		)
 		frappe.db.set_value("Property Setter", name, "module", MODULE)
 
 

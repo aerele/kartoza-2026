@@ -458,3 +458,13 @@ class TestEscalator(h.CommissionTestCase):
 		line, taken, _note = self.return_of(invoice, 1)
 		self.assertEqual(taken, 0)
 		self.assertEqual(flt(line.commission_amount), flt(-500 * 7 / 6, 2))
+
+	def test_crossing_on_an_unclassified_line_uses_the_multiplier_with_factor_one(self):
+		h.set_settings(factors=(2.0, 0.5))
+		self.group = h.make_group(applicable=0)
+		self.target(1500)
+		_, first = self.paid(1000)
+		_, second = self.paid(1000)
+		self.assertEqual(self.shape(first), [(1, 0, 1000, 100)])
+		self.assertEqual(self.shape(second), [(1, 1000, 1500, 50), (1.5, 1500, 2000, 75)])
+		self.assertEqual({flt(r.commission_factor) for r in h.ledger(second.name)}, {1})

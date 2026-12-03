@@ -8,6 +8,7 @@ LINE_FIELDS = [
 	"commission_classification",
 	"commission_percent",
 	"commission_factor",
+	"classification_not_applicable",
 	"commission_amount",
 	"net_amount",
 	"base_net_amount",

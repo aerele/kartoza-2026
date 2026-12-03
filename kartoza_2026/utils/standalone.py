@@ -45,6 +45,7 @@ class StandaloneNoteEntries:
 			item_code=row.item_code,
 			item_group=row.item_group,
 			classification=row.commission_classification,
+			classification_not_applicable=row.get("classification_not_applicable") or 0,
 			commission_percent=row.commission_percent,
 			line_commission=plain_amount(row) * ratio,
 			currency=note.currency,

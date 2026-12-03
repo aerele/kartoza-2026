@@ -4,8 +4,10 @@ from frappe.utils import flt
 from kartoza_2026.patches import (
 	fill_employee_incentives,
 	fill_employee_year_to_date,
+	fill_sales_person_employee_name,
 	fill_transaction_currency_commission,
 	split_employee_net_total,
+	use_eligible_net_for_team_totals,
 )
 from kartoza_2026.tests import helpers as h
 from kartoza_2026.tests import payment_helpers as p
@@ -141,3 +143,39 @@ class TestPatches(h.EmployeeCurrencyCase):
 			self.assertFalse(row.employee_currency)
 			self.assertEqual((flt(row.employee_exchange_rate), flt(row.employee_commission_amount)), (0, 0))
 			self.assertEqual(flt(row.employee_running_total_after), 0)
+
+	def test_fill_sales_person_employee_name_gives_every_salesperson_its_employee_name_and_runs_again_safely(
+		self,
+	):
+		names = lambda: frappe.get_all(  # noqa: E731
+			"Sales Person", filters={"name": ("in", [self.usd, self.zar])}, fields=["name", "employee_name"]
+		)
+		frappe.db.set_value("Sales Person", {"name": ("in", [self.usd, self.zar])}, "employee_name", None)
+		rows = self.run_twice(fill_sales_person_employee_name, names)
+		for row in rows:
+			employee = frappe.db.get_value("Sales Person", row.name, "employee")
+			self.assertEqual(row.employee_name, frappe.db.get_value("Employee", employee, "employee_name"))
+
+	def test_use_eligible_net_for_team_totals_counts_only_lines_that_grant_commission(self):
+		plain = h.make_item(self.group, grant=0)
+		order = h.make_order(
+			self.customer, [(self.item, 1, 1000), (plain, 1, 500)], team=[(self.usd, 100)], date=self.date
+		)
+		# as saved before: the net of every line
+		frappe.db.set_value(
+			"Sales Team",
+			{"parent": order.name},
+			{"sales_net_total": 1500, "employee_net_total": 75, "employee_counted_total": 75},
+		)
+		row = self.run_twice(use_eligible_net_for_team_totals, lambda: self.team_rows(order))[0]
+		self.assertEqual((flt(row.sales_net_total), flt(row.employee_net_total)), (1000, 50))
+		# what the target counts and the commission are not touched
+		self.assertEqual((flt(row.employee_counted_total), flt(row.employee_incentives)), (75, 5))
+
+	def test_use_eligible_net_for_team_totals_leaves_a_row_without_a_rate_unstamped(self):
+		order = self.order(self.zar)
+		frappe.db.set_value(
+			"Sales Team", {"parent": order.name}, {"employee_exchange_rate": 0, "employee_net_total": 7}
+		)
+		row = self.run_twice(use_eligible_net_for_team_totals, lambda: self.team_rows(order))[0]
+		self.assertEqual((flt(row.sales_net_total), flt(row.employee_net_total)), (1000, 7))

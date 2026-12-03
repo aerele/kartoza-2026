@@ -35,7 +35,8 @@ class TargetMultipliers:
 
 	def describe(self, row):
 		"""Text of the multipliers a line earns at, with the sales of each part when the target is crossed."""
-		if not row.get("commission_classification") or not row.get("commission_percent"):
+		classified = row.get("commission_classification") or row.get("classification_not_applicable")
+		if not classified or not row.get("commission_percent"):
 			return ""
 		people = list(dict.fromkeys(person for person, _percent in self.team if person))
 		parts = NO_SPLIT
