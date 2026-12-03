@@ -11,6 +11,7 @@ from kartoza_2026.setup.custom_fields import (
 	show_sales_team_section,
 )
 from kartoza_2026.tests import helpers as h
+from kartoza_2026.utils.sales_person_title import fill_employee_names
 
 
 class TestInstall(h.CommissionTestCase):
@@ -172,6 +173,29 @@ class TestInstall(h.CommissionTestCase):
 		self.assertEqual(frappe.db.get_value("Sales Person", person.name, "modified"), modified)
 		self.assertNotEqual(
 			frappe.db.get_value("Sales Person", other.name, "employee_name"), employee.employee_name
+		)
+
+	def test_stray_spaces_in_an_employee_name_never_reach_its_sales_person(self):
+		employee = frappe.get_doc("Employee", h.make_employee())
+		first = employee.first_name
+		employee.first_name = f" {first}  "
+		employee.last_name = "Arunachalam "
+		employee.save(ignore_permissions=True)
+		self.assertEqual(employee.employee_name, f" {first}   Arunachalam ")
+		clean = f"{first} Arunachalam"
+		person = self.sales_person(employee=employee.name).insert(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Sales Person", person.name, "employee_name"), clean)
+		# a rename reaches the Sales Person clean too
+		employee.middle_name = " Devi "
+		employee.save(ignore_permissions=True)
+		self.assertEqual(
+			frappe.db.get_value("Sales Person", person.name, "employee_name"), f"{first} Devi Arunachalam"
+		)
+		# the migrate patch cleans a name stored before this rule
+		frappe.db.set_value("Sales Person", person.name, "employee_name", "old  name ", update_modified=False)
+		fill_employee_names()
+		self.assertEqual(
+			frappe.db.get_value("Sales Person", person.name, "employee_name"), f"{first} Devi Arunachalam"
 		)
 
 	def test_a_salesperson_needs_an_employee_but_a_group_does_not(self):
