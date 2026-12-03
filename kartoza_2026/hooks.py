@@ -179,6 +179,7 @@ doc_events = {
 		"validate": [
 			"kartoza_2026.utils.target_currency.fill_target_currency",
 			"kartoza_2026.utils.sales_person_title.validate_employee",
+			"kartoza_2026.utils.sales_person_title.clean_employee_name",
 		]
 	},
 	"Currency Exchange Settings": {

@@ -10,4 +10,5 @@ kartoza_2026.patches.fill_transaction_currency_commission
 kartoza_2026.patches.fill_employee_year_to_date
 kartoza_2026.patches.add_commission_ledger_indexes
 kartoza_2026.patches.fill_sales_person_employee_name
+kartoza_2026.patches.fill_sales_person_employee_name #clean-spaces
 kartoza_2026.patches.use_eligible_net_for_team_totals
